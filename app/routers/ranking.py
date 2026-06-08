@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import func, and_
 from typing import List, Optional
 from collections import defaultdict
 
@@ -18,6 +19,39 @@ router = APIRouter(prefix="/api/ranking", tags=["评级榜单"])
 
 def _get_active_threshold(db: Session) -> Optional[RatingThreshold]:
     return db.query(RatingThreshold).filter(RatingThreshold.is_active == 1).first()
+
+
+def _get_latest_ratings(db: Session) -> dict:
+    subquery = (
+        db.query(
+            RatingResult.farm_id,
+            func.max(RatingResult.rating_date).label("max_date")
+        )
+        .group_by(RatingResult.farm_id)
+        .subquery()
+    )
+
+    latest_ratings = (
+        db.query(RatingResult)
+        .join(
+            subquery,
+            and_(
+                RatingResult.farm_id == subquery.c.farm_id,
+                RatingResult.rating_date == subquery.c.max_date
+            )
+        )
+        .all()
+    )
+
+    return {r.farm_id: r for r in latest_ratings}
+
+
+def _weighted_avg_margin(ratings: List[RatingResult]) -> float:
+    total_revenue = sum(r.daily_revenue for r in ratings)
+    if total_revenue == 0:
+        return 0.0
+    total_profit = sum(r.daily_profit for r in ratings)
+    return round((total_profit / total_revenue) * 100, 2)
 
 
 def _build_farm_with_rating(farm: Farm, rating: Optional[RatingResult] = None) -> FarmWithRating:
@@ -87,19 +121,11 @@ def get_benchmark_farms(
 
 @router.get("/grade-stats", response_model=List[GradeStats])
 def get_grade_statistics(db: Session = Depends(get_db)):
-    farms = db.query(Farm).all()
+    latest_ratings = _get_latest_ratings(db)
 
     grade_data = defaultdict(list)
-
-    for farm in farms:
-        rating = (
-            db.query(RatingResult)
-            .filter(RatingResult.farm_id == farm.id)
-            .order_by(RatingResult.rating_date.desc())
-            .first()
-        )
-        if rating:
-            grade_data[rating.overall_grade].append(rating)
+    for rating in latest_ratings.values():
+        grade_data[rating.overall_grade].append(rating)
 
     result = []
     grade_order = ["标杆", "优质", "良好", "一般", "待提升"]
@@ -108,7 +134,7 @@ def get_grade_statistics(db: Session = Depends(get_db)):
         if grade in grade_data and grade_data[grade]:
             ratings = grade_data[grade]
             count = len(ratings)
-            avg_margin = round(sum(r.profit_margin for r in ratings) / count, 2)
+            avg_margin = _weighted_avg_margin(ratings)
             avg_daily_profit = round(sum(r.daily_profit for r in ratings) / count, 2)
             avg_intensification = round(
                 sum(r.intensification_score for r in ratings) / count, 2
@@ -144,15 +170,11 @@ def get_full_ranking(
         query = query.filter(Farm.stock_scale <= scale_max)
 
     farms = query.all()
+    latest_ratings = _get_latest_ratings(db)
 
     farm_ratings = []
     for farm in farms:
-        rating = (
-            db.query(RatingResult)
-            .filter(RatingResult.farm_id == farm.id)
-            .order_by(RatingResult.rating_date.desc())
-            .first()
-        )
+        rating = latest_ratings.get(farm.id)
         if rating:
             farm_ratings.append((farm, rating))
 
@@ -194,7 +216,7 @@ def get_full_ranking(
         if grade in grade_data and grade_data[grade]:
             ratings = grade_data[grade]
             count = len(ratings)
-            avg_margin = round(sum(r.profit_margin for r in ratings) / count, 2)
+            avg_margin = _weighted_avg_margin(ratings)
             avg_daily_profit = round(sum(r.daily_profit for r in ratings) / count, 2)
             avg_intensification = round(
                 sum(r.intensification_score for r in ratings) / count, 2
@@ -219,25 +241,21 @@ def get_full_ranking(
 
 @router.get("/profit-level-stats")
 def get_profit_level_statistics(db: Session = Depends(get_db)):
-    ratings = db.query(RatingResult).all()
+    latest_ratings = _get_latest_ratings(db)
 
-    level_counts = defaultdict(int)
-    level_margins = defaultdict(list)
-    level_profits = defaultdict(list)
-
-    for r in ratings:
-        level_counts[r.profit_level] += 1
-        level_margins[r.profit_level].append(r.profit_margin)
-        level_profits[r.profit_level].append(r.daily_profit)
+    level_data = defaultdict(list)
+    for rating in latest_ratings.values():
+        level_data[rating.profit_level].append(rating)
 
     result = {}
     for level in ["S", "A", "B", "C", "D"]:
-        if level in level_counts:
-            count = level_counts[level]
+        if level in level_data and level_data[level]:
+            ratings = level_data[level]
+            count = len(ratings)
             result[level] = {
                 "count": count,
-                "avg_profit_margin": round(sum(level_margins[level]) / count, 2),
-                "avg_daily_profit": round(sum(level_profits[level]) / count, 2),
+                "avg_profit_margin": _weighted_avg_margin(ratings),
+                "avg_daily_profit": round(sum(r.daily_profit for r in ratings) / count, 2),
             }
 
     return result
@@ -245,25 +263,23 @@ def get_profit_level_statistics(db: Session = Depends(get_db)):
 
 @router.get("/intensification-level-stats")
 def get_intensification_level_statistics(db: Session = Depends(get_db)):
-    ratings = db.query(RatingResult).all()
+    latest_ratings = _get_latest_ratings(db)
 
-    level_counts = defaultdict(int)
-    level_scores = defaultdict(list)
-    level_margins = defaultdict(list)
-
-    for r in ratings:
-        level_counts[r.intensification_level] += 1
-        level_scores[r.intensification_level].append(r.intensification_score)
-        level_margins[r.intensification_level].append(r.profit_margin)
+    level_data = defaultdict(list)
+    for rating in latest_ratings.values():
+        level_data[rating.intensification_level].append(rating)
 
     result = {}
     for level in ["S", "A", "B", "C", "D"]:
-        if level in level_counts:
-            count = level_counts[level]
+        if level in level_data and level_data[level]:
+            ratings = level_data[level]
+            count = len(ratings)
             result[level] = {
                 "count": count,
-                "avg_intensification_score": round(sum(level_scores[level]) / count, 2),
-                "avg_profit_margin": round(sum(level_margins[level]) / count, 2),
+                "avg_intensification_score": round(
+                    sum(r.intensification_score for r in ratings) / count, 2
+                ),
+                "avg_profit_margin": _weighted_avg_margin(ratings),
             }
 
     return result

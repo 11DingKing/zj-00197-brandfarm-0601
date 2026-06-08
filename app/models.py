@@ -58,6 +58,7 @@ class RatingResult(Base):
     profit_level = Column(String(20), nullable=False)
     intensification_level = Column(String(20), nullable=False)
     overall_grade = Column(String(20), nullable=False)
+    daily_revenue = Column(Float, nullable=False)
     profit_margin = Column(Float, nullable=False)
     daily_profit = Column(Float, nullable=False)
     monthly_profit = Column(Float, nullable=False)

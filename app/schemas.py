@@ -72,6 +72,7 @@ class RatingResultBase(BaseModel):
     profit_level: str
     intensification_level: str
     overall_grade: str
+    daily_revenue: float
     profit_margin: float
     daily_profit: float
     monthly_profit: float

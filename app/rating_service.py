@@ -215,6 +215,7 @@ def rate_farm(
         profit_level=profit_level,
         intensification_level=intensification_level,
         overall_grade=overall_grade,
+        daily_revenue=round(daily_revenue, 2),
         profit_margin=round(profit_margin, 2),
         daily_profit=round(daily_profit, 2),
         monthly_profit=round(monthly_profit, 2),
