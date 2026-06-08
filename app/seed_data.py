@@ -1,4 +1,4 @@
-from app.models import Farm, ProductionStatus, ProductionRecord, RatingResult
+from app.models import Farm, ProductionStatus, ProductionRecord, RatingResult, RatingThreshold
 from app.rating_service import (
     calculate_current_daily_egg,
     calculate_feed_consumption,
@@ -6,6 +6,34 @@ from app.rating_service import (
 )
 import random
 from datetime import datetime, timedelta
+
+
+def init_default_threshold(db):
+    existing = db.query(RatingThreshold).first()
+    if existing:
+        return existing
+
+    default_threshold = RatingThreshold(
+        name="系统默认阈值配置",
+        description="系统初始化时创建的默认阈值，基于行业标准",
+        is_active=1,
+        created_by="system",
+        profit_s_min=30.0,
+        profit_a_min=20.0,
+        profit_b_min=10.0,
+        profit_c_min=0.0,
+        intensification_s_min=85,
+        intensification_a_min=70,
+        intensification_b_min=55,
+        intensification_c_min=40,
+        benchmark_profit_levels="S,A",
+        benchmark_intensification_levels="S,A",
+    )
+    db.add(default_threshold)
+    db.commit()
+    db.refresh(default_threshold)
+    print(f"已创建默认阈值配置: {default_threshold.name} (ID: {default_threshold.id})")
+    return default_threshold
 
 
 def generate_farm_data():
@@ -187,6 +215,8 @@ def seed_database(db):
     """
     初始化数据库并填充模拟数据
     """
+    threshold = init_default_threshold(db)
+
     existing = db.query(Farm).first()
     if existing:
         print("数据库已存在数据，跳过初始化")
@@ -205,7 +235,7 @@ def seed_database(db):
 
     ratings = []
     for farm in farms:
-        rating = rate_farm(farm)
+        rating = rate_farm(farm, threshold)
         ratings.append(rating)
 
     db.add_all(ratings)

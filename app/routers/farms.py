@@ -4,7 +4,7 @@ from typing import List, Optional
 from datetime import datetime
 
 from app.database import get_db
-from app.models import Farm, ProductionRecord, RatingResult, ProductionStatus
+from app.models import Farm, ProductionRecord, RatingResult, ProductionStatus, RatingThreshold
 from app.schemas import (
     FarmCreate, FarmUpdate, FarmResponse,
     ProductionRecordCreate, ProductionRecordResponse,
@@ -19,6 +19,10 @@ from app.rating_service import (
 router = APIRouter(prefix="/api/farms", tags=["养殖场管理"])
 
 
+def _get_active_threshold(db: Session) -> Optional[RatingThreshold]:
+    return db.query(RatingThreshold).filter(RatingThreshold.is_active == 1).first()
+
+
 @router.post("/", response_model=FarmResponse)
 def create_farm(farm_data: FarmCreate, db: Session = Depends(get_db)):
     farm = Farm(**farm_data.model_dump())
@@ -26,7 +30,8 @@ def create_farm(farm_data: FarmCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(farm)
 
-    rating = rate_farm(farm)
+    threshold = _get_active_threshold(db)
+    rating = rate_farm(farm, threshold)
     db.add(rating)
     db.commit()
 
@@ -64,8 +69,9 @@ def update_farm(farm_id: int, farm_data: FarmUpdate, db: Session = Depends(get_d
     for key, value in update_data.items():
         setattr(farm, key, value)
 
+    threshold = _get_active_threshold(db)
     db.query(RatingResult).filter(RatingResult.farm_id == farm_id).delete()
-    rating = rate_farm(farm)
+    rating = rate_farm(farm, threshold)
     db.add(rating)
 
     db.commit()
@@ -85,8 +91,9 @@ def advance_farm_ramp_up(
 
     farm = advance_ramp_up_progress(farm, increment)
 
+    threshold = _get_active_threshold(db)
     db.query(RatingResult).filter(RatingResult.farm_id == farm_id).delete()
-    rating = rate_farm(farm)
+    rating = rate_farm(farm, threshold)
     db.add(rating)
 
     db.commit()
@@ -179,8 +186,9 @@ def rerate_farm(farm_id: int, db: Session = Depends(get_db)):
     if not farm:
         raise HTTPException(status_code=404, detail="养殖场不存在")
 
+    threshold = _get_active_threshold(db)
     db.query(RatingResult).filter(RatingResult.farm_id == farm_id).delete()
-    rating = rate_farm(farm)
+    rating = rate_farm(farm, threshold)
     db.add(rating)
     db.commit()
     db.refresh(rating)

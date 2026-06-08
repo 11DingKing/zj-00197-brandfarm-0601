@@ -4,7 +4,7 @@ from typing import List, Optional
 from collections import defaultdict
 
 from app.database import get_db
-from app.models import Farm, RatingResult
+from app.models import Farm, RatingResult, RatingThreshold
 from app.schemas import (
     FarmWithRating, GradeStats, RankingResponse, RatingResultResponse,
 )
@@ -14,6 +14,10 @@ from app.rating_service import (
 )
 
 router = APIRouter(prefix="/api/ranking", tags=["评级榜单"])
+
+
+def _get_active_threshold(db: Session) -> Optional[RatingThreshold]:
+    return db.query(RatingThreshold).filter(RatingThreshold.is_active == 1).first()
 
 
 def _build_farm_with_rating(farm: Farm, rating: Optional[RatingResult] = None) -> FarmWithRating:
@@ -34,12 +38,13 @@ def _build_farm_with_rating(farm: Farm, rating: Optional[RatingResult] = None) -
 @router.post("/rerate-all", response_model=List[RatingResultResponse])
 def rerate_all_farms(db: Session = Depends(get_db)):
     farms = db.query(Farm).all()
+    threshold = _get_active_threshold(db)
     db.query(RatingResult).delete()
     db.commit()
 
     ratings = []
     for farm in farms:
-        rating = rate_farm(farm)
+        rating = rate_farm(farm, threshold)
         db.add(rating)
         ratings.append(rating)
 
@@ -52,15 +57,25 @@ def rerate_all_farms(db: Session = Depends(get_db)):
 @router.get("/benchmarks", response_model=List[FarmWithRating])
 def get_benchmark_farms(
     limit: int = Query(20, ge=1, le=100),
+    region: Optional[str] = Query(None, description="按区域筛选（省份或城市关键词）"),
+    scale_min: Optional[int] = Query(None, ge=0, description="最小存栏规模"),
+    scale_max: Optional[int] = Query(None, ge=0, description="最大存栏规模"),
     db: Session = Depends(get_db),
 ):
-    ratings = (
+    query = (
         db.query(RatingResult)
+        .join(Farm, RatingResult.farm_id == Farm.id)
         .filter(RatingResult.is_benchmark == 1)
-        .order_by(RatingResult.daily_profit.desc())
-        .limit(limit)
-        .all()
     )
+
+    if region:
+        query = query.filter(Farm.location.like(f"%{region}%"))
+    if scale_min is not None:
+        query = query.filter(Farm.stock_scale >= scale_min)
+    if scale_max is not None:
+        query = query.filter(Farm.stock_scale <= scale_max)
+
+    ratings = query.order_by(RatingResult.daily_profit.desc()).limit(limit).all()
 
     result = []
     for rating in ratings:
@@ -115,9 +130,20 @@ def get_grade_statistics(db: Session = Depends(get_db)):
 def get_full_ranking(
     grade_filter: Optional[str] = Query(None, description="按综合等级过滤: 标杆/优质/良好/一般/待提升"),
     min_profit_level: Optional[str] = Query(None, description="最低盈利等级: S/A/B/C/D"),
+    region: Optional[str] = Query(None, description="按区域筛选（省份或城市关键词）"),
+    scale_min: Optional[int] = Query(None, ge=0, description="最小存栏规模"),
+    scale_max: Optional[int] = Query(None, ge=0, description="最大存栏规模"),
     db: Session = Depends(get_db),
 ):
-    farms = db.query(Farm).all()
+    query = db.query(Farm)
+    if region:
+        query = query.filter(Farm.location.like(f"%{region}%"))
+    if scale_min is not None:
+        query = query.filter(Farm.stock_scale >= scale_min)
+    if scale_max is not None:
+        query = query.filter(Farm.stock_scale <= scale_max)
+
+    farms = query.all()
 
     farm_ratings = []
     for farm in farms:

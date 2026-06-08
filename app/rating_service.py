@@ -1,14 +1,9 @@
-from app.models import Farm, ProductionStatus, RatingResult
+from app.models import Farm, ProductionStatus, RatingResult, RatingThreshold
 from datetime import datetime
+from typing import Optional, Tuple, List
 
 
 def calculate_current_daily_egg(farm: Farm) -> float:
-    """
-    根据生产状态计算当前实际日产蛋量
-    - full_load: 满负荷生产，100%产能
-    - ramp_up: 爬坡阶段，根据ramp_up_progress逐步恢复产能 (30% -> 100%)
-    - production_cut: 减产阶段，产能约60%-85%
-    """
     base = farm.daily_egg_base
 
     if farm.production_status == ProductionStatus.FULL_LOAD:
@@ -24,21 +19,12 @@ def calculate_current_daily_egg(farm: Farm) -> float:
 
 
 def calculate_feed_consumption(farm: Farm, daily_egg_kg: float) -> float:
-    """
-    计算每日饲料消耗量
-    蛋料比约 2.2:1 (每产1kg鸡蛋消耗2.2kg饲料)
-    集约化程度越高，蛋料比越低
-    """
     efficiency = 1.0 + (farm.automation_score - 50) * 0.003
     feed_ratio = 2.2 / max(efficiency, 0.7)
     return daily_egg_kg * feed_ratio
 
 
 def calculate_daily_cost(farm: Farm, feed_consumed_kg: float) -> float:
-    """
-    计算每日总成本
-    集约化程度高的场子人工和管理成本更低
-    """
     feed_cost = feed_consumed_kg * farm.feed_cost_per_kg
 
     cost_efficiency = 1.0 + (farm.automation_score - 50) * 0.004
@@ -49,14 +35,6 @@ def calculate_daily_cost(farm: Farm, feed_consumed_kg: float) -> float:
 
 
 def calculate_daily_revenue(farm: Farm, daily_egg_kg: float) -> float:
-    """
-    计算每日收入
-    品牌蛋可获得溢价:
-    - 品牌评分>=80: 溢价20%-40%
-    - 品牌评分60-79: 溢价5%-20%
-    - 品牌评分40-59: 平价
-    - 品牌评分<40: 折价0%-15%
-    """
     base_revenue = daily_egg_kg * farm.egg_sale_price_per_kg
     if farm.brand_score >= 80:
         brand_premium = 1.2 + (farm.brand_score - 80) * 0.01
@@ -70,10 +48,6 @@ def calculate_daily_revenue(farm: Farm, daily_egg_kg: float) -> float:
 
 
 def calculate_intensification_score(farm: Farm) -> int:
-    """
-    集约化综合评分 = 自动化评分 * 0.6 + 品牌评分 * 0.4
-    同时考虑规模效应: 存栏万只以上加5分, 5万只以上加10分
-    """
     base_score = farm.automation_score * 0.6 + farm.brand_score * 0.4
 
     if farm.stock_scale >= 50000:
@@ -84,53 +58,61 @@ def calculate_intensification_score(farm: Farm) -> int:
     return int(min(base_score, 100))
 
 
-def get_profit_level(profit_margin: float) -> str:
-    """
-    盈利水平分档:
-    - S: 利润率 >= 30% (极高盈利)
-    - A: 20% <= 利润率 < 30% (高盈利)
-    - B: 10% <= 利润率 < 20% (中盈利)
-    - C: 0% <= 利润率 < 10% (低盈利)
-    - D: 利润率 < 0% (亏损)
-    """
-    if profit_margin >= 30:
+def get_profit_level(
+    profit_margin: float,
+    threshold: Optional[RatingThreshold] = None
+) -> str:
+    if threshold:
+        s_min = threshold.profit_s_min
+        a_min = threshold.profit_a_min
+        b_min = threshold.profit_b_min
+        c_min = threshold.profit_c_min
+    else:
+        s_min = 30.0
+        a_min = 20.0
+        b_min = 10.0
+        c_min = 0.0
+
+    if profit_margin >= s_min:
         return "S"
-    elif profit_margin >= 20:
+    elif profit_margin >= a_min:
         return "A"
-    elif profit_margin >= 10:
+    elif profit_margin >= b_min:
         return "B"
-    elif profit_margin >= 0:
+    elif profit_margin >= c_min:
         return "C"
     else:
         return "D"
 
 
-def get_intensification_level(score: int) -> str:
-    """
-    集约化水平分档:
-    - S: 评分 >= 85 (极高集约化)
-    - A: 70 <= 评分 < 85 (高集约化)
-    - B: 55 <= 评分 < 70 (中集约化)
-    - C: 40 <= 评分 < 55 (低集约化)
-    - D: 评分 < 40 (散户水平)
-    """
-    if score >= 85:
+def get_intensification_level(
+    score: int,
+    threshold: Optional[RatingThreshold] = None
+) -> str:
+    if threshold:
+        s_min = threshold.intensification_s_min
+        a_min = threshold.intensification_a_min
+        b_min = threshold.intensification_b_min
+        c_min = threshold.intensification_c_min
+    else:
+        s_min = 85
+        a_min = 70
+        b_min = 55
+        c_min = 40
+
+    if score >= s_min:
         return "S"
-    elif score >= 70:
+    elif score >= a_min:
         return "A"
-    elif score >= 55:
+    elif score >= b_min:
         return "B"
-    elif score >= 40:
+    elif score >= c_min:
         return "C"
     else:
         return "D"
 
 
 def get_overall_grade(profit_level: str, intensification_level: str) -> str:
-    """
-    综合评级: 双维度矩阵
-    标杆场 = 盈利S/A + 集约化S/A
-    """
     level_order = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1}
     p = level_order[profit_level]
     i = level_order[intensification_level]
@@ -147,17 +129,70 @@ def get_overall_grade(profit_level: str, intensification_level: str) -> str:
         return "待提升"
 
 
-def is_benchmark_farm(profit_level: str, intensification_level: str) -> bool:
-    """
-    判断是否为标杆场: 盈利S/A 且 集约化S/A
-    """
-    return profit_level in ["S", "A"] and intensification_level in ["S", "A"]
+def is_benchmark_farm(
+    profit_level: str,
+    intensification_level: str,
+    threshold: Optional[RatingThreshold] = None
+) -> bool:
+    if threshold:
+        profit_levels = [x.strip() for x in threshold.benchmark_profit_levels.split(",")]
+        intensification_levels = [x.strip() for x in threshold.benchmark_intensification_levels.split(",")]
+    else:
+        profit_levels = ["S", "A"]
+        intensification_levels = ["S", "A"]
+
+    return profit_level in profit_levels and intensification_level in intensification_levels
 
 
-def rate_farm(farm: Farm) -> RatingResult:
-    """
-    对养殖场进行综合评级
-    """
+def generate_benchmark_reason(
+    farm: Farm,
+    profit_margin: float,
+    profit_level: str,
+    intensification_score: int,
+    intensification_level: str,
+    daily_profit: float
+) -> str:
+    reasons = []
+
+    reasons.append(f"盈利等级{profit_level}级，利润率{profit_margin:.2f}%")
+
+    scale_desc = ""
+    if farm.stock_scale >= 200000:
+        scale_desc = "超大型规模"
+    elif farm.stock_scale >= 50000:
+        scale_desc = "大型规模"
+    elif farm.stock_scale >= 10000:
+        scale_desc = "中型规模"
+    elif farm.stock_scale >= 3000:
+        scale_desc = "小型规模"
+    else:
+        scale_desc = "散户规模"
+    reasons.append(f"集约化等级{intensification_level}级，综合评分{intensification_score}分")
+
+    reasons.append(f"日盈利约{daily_profit:.0f}元")
+
+    highlights = []
+    if farm.automation_score >= 80:
+        highlights.append(f"自动化水平高({farm.automation_score}分)")
+    if farm.brand_score >= 80:
+        highlights.append(f"品牌溢价能力强({farm.brand_score}分)")
+    if profit_margin >= 30:
+        highlights.append("盈利能力极强")
+    elif profit_margin >= 20:
+        highlights.append("盈利能力优秀")
+    if farm.stock_scale >= 50000:
+        highlights.append(f"规模效应显著({farm.stock_scale}只存栏)")
+
+    if highlights:
+        reasons.append("亮点：" + "、".join(highlights))
+
+    return "；".join(reasons)
+
+
+def rate_farm(
+    farm: Farm,
+    threshold: Optional[RatingThreshold] = None
+) -> RatingResult:
     current_daily_egg = calculate_current_daily_egg(farm)
     feed_consumed = calculate_feed_consumption(farm, current_daily_egg)
     daily_cost = calculate_daily_cost(farm, feed_consumed)
@@ -170,12 +205,12 @@ def rate_farm(farm: Farm) -> RatingResult:
     annual_profit = daily_profit * 365
 
     intensification_score = calculate_intensification_score(farm)
-    profit_level = get_profit_level(profit_margin)
-    intensification_level = get_intensification_level(intensification_score)
+    profit_level = get_profit_level(profit_margin, threshold)
+    intensification_level = get_intensification_level(intensification_score, threshold)
     overall_grade = get_overall_grade(profit_level, intensification_level)
-    benchmark = is_benchmark_farm(profit_level, intensification_level)
+    benchmark = is_benchmark_farm(profit_level, intensification_level, threshold)
 
-    return RatingResult(
+    result = RatingResult(
         farm_id=farm.id,
         profit_level=profit_level,
         intensification_level=intensification_level,
@@ -188,12 +223,26 @@ def rate_farm(farm: Farm) -> RatingResult:
         is_benchmark=1 if benchmark else 0,
     )
 
+    if threshold:
+        result.threshold_config_id = threshold.id
+
+    return result
+
+
+def get_scale_category(stock_scale: int) -> str:
+    if stock_scale >= 200000:
+        return "超大型"
+    elif stock_scale >= 50000:
+        return "大型"
+    elif stock_scale >= 10000:
+        return "中型"
+    elif stock_scale >= 3000:
+        return "小型"
+    else:
+        return "散户"
+
 
 def advance_ramp_up_progress(farm: Farm, increment: float = 0.05) -> Farm:
-    """
-    推进爬坡进度 (模拟老母鸡淘汰后新鸡逐步开产)
-    当爬坡进度达到1.0时，自动转为满负荷状态
-    """
     if farm.production_status == ProductionStatus.RAMP_UP:
         farm.ramp_up_progress = min(farm.ramp_up_progress + increment, 1.0)
         if farm.ramp_up_progress >= 1.0:

@@ -83,6 +83,7 @@ class RatingResultBase(BaseModel):
 class RatingResultResponse(RatingResultBase):
     id: int
     rating_date: datetime
+    threshold_config_id: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -109,3 +110,109 @@ class RankingResponse(BaseModel):
     benchmarks: List[FarmWithRating]
     grade_distribution: List[GradeStats]
     all_rankings: List[FarmWithRating]
+
+
+class RatingThresholdBase(BaseModel):
+    name: str = Field(..., description="配置名称")
+    description: Optional[str] = Field(None, description="配置说明")
+    created_by: Optional[str] = Field(None, description="创建人")
+
+    profit_s_min: float = Field(30.0, ge=0, description="S级盈利率阈值(%)")
+    profit_a_min: float = Field(20.0, ge=0, description="A级盈利率阈值(%)")
+    profit_b_min: float = Field(10.0, ge=0, description="B级盈利率阈值(%)")
+    profit_c_min: float = Field(0.0, description="C级盈利率阈值(%)")
+
+    intensification_s_min: int = Field(85, ge=0, le=100, description="S级集约化评分阈值")
+    intensification_a_min: int = Field(70, ge=0, le=100, description="A级集约化评分阈值")
+    intensification_b_min: int = Field(55, ge=0, le=100, description="B级集约化评分阈值")
+    intensification_c_min: int = Field(40, ge=0, le=100, description="C级集约化评分阈值")
+
+    benchmark_profit_levels: str = Field("S,A", description="标杆场盈利等级(逗号分隔)")
+    benchmark_intensification_levels: str = Field("S,A", description="标杆场集约化等级(逗号分隔)")
+
+
+class RatingThresholdCreate(RatingThresholdBase):
+    pass
+
+
+class RatingThresholdUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    profit_s_min: Optional[float] = None
+    profit_a_min: Optional[float] = None
+    profit_b_min: Optional[float] = None
+    profit_c_min: Optional[float] = None
+    intensification_s_min: Optional[int] = None
+    intensification_a_min: Optional[int] = None
+    intensification_b_min: Optional[int] = None
+    intensification_c_min: Optional[int] = None
+    benchmark_profit_levels: Optional[str] = None
+    benchmark_intensification_levels: Optional[str] = None
+
+
+class RatingThresholdResponse(RatingThresholdBase):
+    id: int
+    is_active: int
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class BenchmarkRecordBase(BaseModel):
+    farm_id: int
+    rating_result_id: Optional[int] = None
+    threshold_config_id: Optional[int] = None
+    reason: str
+    certification_batch: Optional[str] = None
+    rank_in_batch: Optional[int] = None
+
+
+class BenchmarkRecordCreate(BenchmarkRecordBase):
+    pass
+
+
+class BenchmarkRecordResponse(BaseModel):
+    id: int
+    farm_id: int
+    rating_result_id: Optional[int] = None
+    threshold_config_id: Optional[int] = None
+    certified_at: datetime
+    reason: str
+    certification_batch: Optional[str] = None
+    rank_in_batch: Optional[int] = None
+    farm_name: Optional[str] = None
+    farm_location: Optional[str] = None
+    profit_level: Optional[str] = None
+    intensification_level: Optional[str] = None
+    profit_margin: Optional[float] = None
+    intensification_score: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class BenchmarkCertificationResponse(BaseModel):
+    batch_id: str
+    certified_at: datetime
+    threshold_config_id: int
+    threshold_config_name: str
+    total_certified: int
+    records: List[BenchmarkRecordResponse]
+
+
+class BenchmarkListQuery(BaseModel):
+    region: Optional[str] = Field(None, description="按区域筛选（省份或城市关键词）")
+    scale_min: Optional[int] = Field(None, ge=0, description="最小存栏规模")
+    scale_max: Optional[int] = Field(None, ge=0, description="最大存栏规模")
+    batch_id: Optional[str] = Field(None, description="按认定批次筛选")
+
+
+class RerateResponse(BaseModel):
+    threshold_config_id: int
+    threshold_config_name: str
+    total_farms: int
+    rerated_count: int
+    benchmark_count: int
+    results: List[RatingResultResponse]
