@@ -188,9 +188,9 @@ def generate_production_records(farms, days=30):
             record_date = base_date - timedelta(days=day_offset)
 
             if farm.production_status == ProductionStatus.RAMP_UP:
-                progress_at_day = max(0, farm.ramp_up_progress - (days - day_offset) * 0.02)
+                progress_at_day = max(0, farm.ramp_up_progress - day_offset * 0.02)
                 ratio = 0.3 + 0.7 * progress_at_day
-                daily_egg = farm.daily_egg_base * min(ratio, 1.0)
+                daily_egg = farm.daily_egg_base * min(ratio, 1.0) * random.uniform(0.97, 1.03)
             elif farm.production_status == ProductionStatus.FULL_LOAD:
                 daily_egg = farm.daily_egg_base * random.uniform(0.95, 1.05)
             else:
