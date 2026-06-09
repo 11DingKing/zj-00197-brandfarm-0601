@@ -19,3 +19,8 @@ __pycache__/
 .mypy_cache/
 vendor/
 .phpunit.result.cache
+
+.venv/
+venv/
+__pycache__/
+*.pyc
