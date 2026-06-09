@@ -10,8 +10,8 @@ from app.schemas import (
     FarmWithRating, GradeStats, RankingResponse, RatingResultResponse,
 )
 from app.rating_service import (
-    calculate_current_daily_egg, calculate_daily_cost,
-    calculate_daily_revenue, calculate_feed_consumption, rate_farm,
+    rate_farm, GRADE_ORDER, get_level_order_value,
+    weighted_avg_margin, calculate_grade_stats, build_farm_with_rating,
 )
 
 router = APIRouter(prefix="/api/ranking", tags=["评级榜单"])
@@ -46,27 +46,8 @@ def _get_latest_ratings(db: Session) -> dict:
     return {r.farm_id: r for r in latest_ratings}
 
 
-def _weighted_avg_margin(ratings: List[RatingResult]) -> float:
-    total_revenue = sum(r.daily_revenue for r in ratings)
-    if total_revenue == 0:
-        return 0.0
-    total_profit = sum(r.daily_profit for r in ratings)
-    return round((total_profit / total_revenue) * 100, 2)
-
-
 def _build_farm_with_rating(farm: Farm, rating: Optional[RatingResult] = None) -> FarmWithRating:
-    current_egg = calculate_current_daily_egg(farm)
-    feed = calculate_feed_consumption(farm, current_egg)
-    daily_cost = calculate_daily_cost(farm, feed)
-    daily_revenue = calculate_daily_revenue(farm, current_egg)
-
-    return FarmWithRating(
-        farm=farm,
-        current_daily_egg=round(current_egg, 2),
-        daily_cost=round(daily_cost, 2),
-        daily_revenue=round(daily_revenue, 2),
-        rating=rating,
-    )
+    return build_farm_with_rating(farm, rating)
 
 
 @router.post("/rerate-all", response_model=List[RatingResultResponse])
@@ -128,26 +109,11 @@ def get_grade_statistics(db: Session = Depends(get_db)):
         grade_data[rating.overall_grade].append(rating)
 
     result = []
-    grade_order = ["标杆", "优质", "良好", "一般", "待提升"]
 
-    for grade in grade_order:
+    for grade in GRADE_ORDER:
         if grade in grade_data and grade_data[grade]:
             ratings = grade_data[grade]
-            count = len(ratings)
-            avg_margin = _weighted_avg_margin(ratings)
-            avg_daily_profit = round(sum(r.daily_profit for r in ratings) / count, 2)
-            avg_intensification = round(
-                sum(r.intensification_score for r in ratings) / count, 2
-            )
-            result.append(
-                GradeStats(
-                    grade=grade,
-                    count=count,
-                    avg_profit_margin=avg_margin,
-                    avg_daily_profit=avg_daily_profit,
-                    avg_intensification_score=avg_intensification,
-                )
-            )
+            result.append(calculate_grade_stats(grade, ratings))
 
     return result
 
@@ -184,18 +150,16 @@ def get_full_ranking(
         ]
 
     if min_profit_level:
-        level_order = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1}
-        min_level = level_order.get(min_profit_level, 0)
+        min_level = get_level_order_value(min_profit_level)
         farm_ratings = [
             (f, r) for f, r in farm_ratings
-            if level_order.get(r.profit_level, 0) >= min_level
+            if get_level_order_value(r.profit_level) >= min_level
         ]
 
-    level_order = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1}
     farm_ratings.sort(
         key=lambda x: (
-            -level_order.get(x[1].profit_level, 0),
-            -level_order.get(x[1].intensification_level, 0),
+            -get_level_order_value(x[1].profit_level),
+            -get_level_order_value(x[1].intensification_level),
             -x[1].daily_profit,
         )
     )
@@ -210,26 +174,11 @@ def get_full_ranking(
         grade_data[rating.overall_grade].append(rating)
 
     grade_distribution = []
-    grade_order = ["标杆", "优质", "良好", "一般", "待提升"]
 
-    for grade in grade_order:
+    for grade in GRADE_ORDER:
         if grade in grade_data and grade_data[grade]:
             ratings = grade_data[grade]
-            count = len(ratings)
-            avg_margin = _weighted_avg_margin(ratings)
-            avg_daily_profit = round(sum(r.daily_profit for r in ratings) / count, 2)
-            avg_intensification = round(
-                sum(r.intensification_score for r in ratings) / count, 2
-            )
-            grade_distribution.append(
-                GradeStats(
-                    grade=grade,
-                    count=count,
-                    avg_profit_margin=avg_margin,
-                    avg_daily_profit=avg_daily_profit,
-                    avg_intensification_score=avg_intensification,
-                )
-            )
+            grade_distribution.append(calculate_grade_stats(grade, ratings))
 
     return RankingResponse(
         total_farms=len(all_rankings),
@@ -254,7 +203,7 @@ def get_profit_level_statistics(db: Session = Depends(get_db)):
             count = len(ratings)
             result[level] = {
                 "count": count,
-                "avg_profit_margin": _weighted_avg_margin(ratings),
+                "avg_profit_margin": weighted_avg_margin(ratings),
                 "avg_daily_profit": round(sum(r.daily_profit for r in ratings) / count, 2),
             }
 
@@ -279,7 +228,7 @@ def get_intensification_level_statistics(db: Session = Depends(get_db)):
                 "avg_intensification_score": round(
                     sum(r.intensification_score for r in ratings) / count, 2
                 ),
-                "avg_profit_margin": _weighted_avg_margin(ratings),
+                "avg_profit_margin": weighted_avg_margin(ratings),
             }
 
     return result

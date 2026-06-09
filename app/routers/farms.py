@@ -11,9 +11,7 @@ from app.schemas import (
     RatingResultResponse, FarmWithRating, GradeStats, RankingResponse,
 )
 from app.rating_service import (
-    rate_farm, calculate_current_daily_egg,
-    calculate_daily_cost, calculate_daily_revenue,
-    calculate_feed_consumption, advance_ramp_up_progress,
+    rate_farm, build_farm_with_rating, advance_ramp_up_progress,
 )
 
 router = APIRouter(prefix="/api/farms", tags=["养殖场管理"])
@@ -159,11 +157,6 @@ def get_farm_detail(farm_id: int, db: Session = Depends(get_db)):
     if not farm:
         raise HTTPException(status_code=404, detail="养殖场不存在")
 
-    current_egg = calculate_current_daily_egg(farm)
-    feed = calculate_feed_consumption(farm, current_egg)
-    daily_cost = calculate_daily_cost(farm, feed)
-    daily_revenue = calculate_daily_revenue(farm, current_egg)
-
     rating = (
         db.query(RatingResult)
         .filter(RatingResult.farm_id == farm_id)
@@ -171,13 +164,7 @@ def get_farm_detail(farm_id: int, db: Session = Depends(get_db)):
         .first()
     )
 
-    return FarmWithRating(
-        farm=farm,
-        current_daily_egg=round(current_egg, 2),
-        daily_cost=round(daily_cost, 2),
-        daily_revenue=round(daily_revenue, 2),
-        rating=rating,
-    )
+    return build_farm_with_rating(farm, rating)
 
 
 @router.post("/{farm_id}/rerate", response_model=RatingResultResponse)

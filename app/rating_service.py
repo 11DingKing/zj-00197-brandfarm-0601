@@ -1,6 +1,55 @@
 from app.models import Farm, ProductionStatus, RatingResult, RatingThreshold
 from datetime import datetime
 from typing import Optional, Tuple, List
+from app.schemas import GradeStats, FarmWithRating
+
+
+LEVEL_ORDER = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1}
+
+GRADE_ORDER = ["标杆", "优质", "良好", "一般", "待提升"]
+
+
+def get_level_order_value(level: str) -> int:
+    return LEVEL_ORDER.get(level, 0)
+
+
+def weighted_avg_margin(ratings: List[RatingResult]) -> float:
+    total_revenue = sum(r.daily_revenue for r in ratings)
+    if total_revenue == 0:
+        return 0.0
+    total_profit = sum(r.daily_profit for r in ratings)
+    return round((total_profit / total_revenue) * 100, 2)
+
+
+def calculate_grade_stats(grade: str, ratings: List[RatingResult]) -> GradeStats:
+    count = len(ratings)
+    avg_margin = weighted_avg_margin(ratings)
+    avg_daily_profit = round(sum(r.daily_profit for r in ratings) / count, 2)
+    avg_intensification = round(
+        sum(r.intensification_score for r in ratings) / count, 2
+    )
+    return GradeStats(
+        grade=grade,
+        count=count,
+        avg_profit_margin=avg_margin,
+        avg_daily_profit=avg_daily_profit,
+        avg_intensification_score=avg_intensification,
+    )
+
+
+def build_farm_with_rating(farm: Farm, rating: Optional[RatingResult] = None) -> FarmWithRating:
+    current_egg = calculate_current_daily_egg(farm)
+    feed = calculate_feed_consumption(farm, current_egg)
+    daily_cost = calculate_daily_cost(farm, feed)
+    daily_revenue = calculate_daily_revenue(farm, current_egg)
+
+    return FarmWithRating(
+        farm=farm,
+        current_daily_egg=round(current_egg, 2),
+        daily_cost=round(daily_cost, 2),
+        daily_revenue=round(daily_revenue, 2),
+        rating=rating,
+    )
 
 
 def calculate_current_daily_egg(farm: Farm) -> float:
@@ -113,9 +162,8 @@ def get_intensification_level(
 
 
 def get_overall_grade(profit_level: str, intensification_level: str) -> str:
-    level_order = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1}
-    p = level_order[profit_level]
-    i = level_order[intensification_level]
+    p = LEVEL_ORDER[profit_level]
+    i = LEVEL_ORDER[intensification_level]
 
     if p >= 4 and i >= 4:
         return "标杆"
